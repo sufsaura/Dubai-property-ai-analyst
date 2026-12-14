@@ -1,0 +1,87 @@
+# 🏙️ Dubai Property AI Analyst
+
+**Ask a question about the Dubai property market in plain English. An AI writes the SQL, runs it on 87,000 listings, draws a chart, explains the answer, and every number in the answer is checked against the data.**
+
+> 🔗 **Live demo:** _coming soon_ · 🎥 **60-second demo video:** _coming soon_
+
+Example questions:
+- *Which communities give the best rental yield?*
+- *How did average resale price per sqft change each year from 2020 to 2026?*
+- *Are homes within 5 minutes of a metro more expensive per sqft than those 15+ minutes away?*
+
+---
+
+## Why I built it
+
+In most companies, managers wait for an analyst to write a query every time they have a question. This app answers routine questions in seconds, but it is built the way an analyst should work with AI: **the AI drafts, and the result is verified before anyone trusts it.**
+
+## How it works
+
+```
+Question ──► AI writes SQL ──► Safety check ──► Run on read-only SQLite ──► Result table
+                 ▲                                    │ error?
+                 └──────── error sent back to AI ◄────┘ (up to 2 self-fixes)
+
+Result table ──► AI writes a 2–4 sentence answer (using only the table)
+             ──► Number check: every number in the answer must exist in the table
+             ──► Chart (Plotly) + table + the SQL, all shown to the user
+```
+
+1. **Schema prompt**: the AI gets a description of every table, column, unit and business rule (for example, how rental yield is calculated and that rents are annual). Good text-to-SQL depends more on this than on the model.
+2. **Safety**: three layers stop a bad query from changing data: a SELECT-only check, a read-only database connection, and a SQLite authorizer that blocks every write. Queries are capped at 5,000 rows and 10 seconds.
+3. **Self-correction**: if the SQL fails, the error message goes back to the AI to fix it.
+4. **Grounded answer**: the explanation is written only from the result table.
+5. **Number check**: every number in the answer is matched against the table. Anything that doesn't match is flagged in red for a human to check.
+6. **Transparency**: the user always sees the SQL, the full result table (downloadable) and how the AI read the question.
+
+## Verification
+
+`tests/test_verified_answers.py` recomputes the key answers (row counts, top communities by price per sqft, rental yield by community, yearly price trend, metro distance bands) **independently in pandas from the raw CSV** and checks they match the SQL exactly. `tests/test_pipeline.py` tests the safety checks, the self-correction loop and the number check with a scripted fake AI, so the tests run without an API key.
+
+```bash
+pytest -q        # 27 tests
+```
+
+## Data
+
+[Dubai Real Estate: Sales & Rentals (2020–2026)](https://www.kaggle.com/datasets/sergionefedov/dubai-real-estate-sales-and-rentals-20202026) on Kaggle: 50,000 resale, 25,000 rental and 12,000 off-plan listings, plus monthly area price indices and metro stations. I cleaned it into a star schema in my earlier project, [Dubai Real Estate Market Analysis](https://github.com/sufsaura/dubai-real-estate-market-analysis). Prices are converted from USD to AED at the fixed peg of 3.6725. Rents are annual.
+
+## Run it yourself
+
+```bash
+git clone https://github.com/sufsaura/dubai-property-ai-analyst.git
+cd dubai-property-ai-analyst
+pip install -r requirements.txt
+cp .streamlit/secrets.toml.example .streamlit/secrets.toml   # then paste your API key
+streamlit run streamlit_app.py
+```
+
+A free Gemini API key comes from [Google AI Studio](https://aistudio.google.com/apikey). Groq and OpenAI also work: set `LLM_PROVIDER`, the key and the model id in `secrets.toml`. The database (`data/dubai.db`) is built from the CSVs automatically on first run.
+
+## Project structure
+
+```
+streamlit_app.py        # the web app
+analyst/schema.py       # table descriptions and business rules the AI reads
+analyst/agent.py        # question → SQL → result → answer → number check
+analyst/sql_guard.py    # SELECT-only check
+analyst/db.py           # read-only SQLite connection, row and time limits
+analyst/llm.py          # Gemini / Groq / OpenAI wrappers
+analyst/charts.py       # picks and draws the chart
+scripts/build_db.py     # builds the SQLite database from the CSVs
+tests/                  # safety, pipeline and verified-answer tests
+```
+
+## Limitations
+
+- The data is a Kaggle dataset of listings, not official Dubai Land Department transactions, so it shows asking prices and rents, not completed deals.
+- SQLite has no median, so "typical" prices are averages, which luxury outliers can pull up.
+- The AI can still misread a question. That is why the SQL and table are always visible and the numbers are checked.
+
+## How I built it
+
+I designed the workflow and the business rules, and built it with AI coding assistance. Then I verified the outputs myself against independent pandas calculations (see Verification). That is the same way I work as an analyst: use AI for speed, and check every number before it reaches a report.
+
+---
+
+**Abu Suffiyan**, AI-driven Data Analyst in Dubai · [Portfolio](https://sufsaura.github.io) · [LinkedIn](https://linkedin.com/in/abu-sufiyan0521) · abusuffiyan0521@gmail.com

@@ -1,0 +1,11 @@
+# built from the CSVs on first run
+data/dubai.db
+
+# secrets: never commit API keys
+.streamlit/secrets.toml
+.env
+
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
