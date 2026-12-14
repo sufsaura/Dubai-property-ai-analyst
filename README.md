@@ -56,7 +56,7 @@ cp .streamlit/secrets.toml.example .streamlit/secrets.toml   # then paste your A
 streamlit run streamlit_app.py
 ```
 
-A free Gemini API key comes from [Google AI Studio](https://aistudio.google.com/apikey). Groq and OpenAI also work: set `LLM_PROVIDER`, the key and the model id in `secrets.toml`. The database (`data/dubai.db`) is built from the CSVs automatically on first run.
+A free Gemini API key comes from [Google AI Studio](https://aistudio.google.com/app/apikey). Groq and OpenAI also work: set `LLM_PROVIDER`, the key and the model id in `secrets.toml`. The database (`data/dubai.db`) is built from the CSVs automatically on first run.
 
 ## Project structure
 
