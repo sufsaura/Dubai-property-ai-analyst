@@ -51,15 +51,16 @@ class GeminiLLM:
                 self.name = f"Gemini ({model})"
                 self.models = [model] + [m for m in self.models if m != model]  # remember what worked
                 return resp.text or ""
-            except errors.ClientError as e:
-                # 404 = model name not available: try the next one. Anything else is a real error.
-                if getattr(e, "code", None) == 404:
+            except errors.APIError as e:
+                # 404 = model not available, 429 = this model's free quota is used up,
+                # 5xx = model overloaded ("high demand"): try the next model in the list.
+                # Anything else (e.g. a bad API key) is a real error.
+                code = getattr(e, "code", None)
+                if code in (404, 429) or (isinstance(code, int) and code >= 500):
                     last_error = e
                     continue
                 raise LLMError(_friendly(e)) from e
-            except errors.APIError as e:
-                raise LLMError(_friendly(e)) from e
-        raise LLMError(f"No Gemini model available ({last_error})")
+        raise LLMError(_friendly(last_error) if last_error else "No Gemini model available")
 
 
 @dataclass
@@ -93,6 +94,8 @@ class OpenAICompatibleLLM:
 
 def _friendly(e: Exception) -> str:
     text = str(e)
+    if "503" in text or "UNAVAILABLE" in text or "high demand" in text:
+        return "Google's free Gemini models are busy right now. Wait a minute and try again."
     if "429" in text or "RESOURCE_EXHAUSTED" in text or "rate" in text.lower():
         return "The free AI quota is used up for now. Wait a minute and try again."
     if "401" in text or "403" in text or "API key" in text or "PERMISSION_DENIED" in text:
