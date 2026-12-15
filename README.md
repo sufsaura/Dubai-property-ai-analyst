@@ -37,6 +37,28 @@ Result table ──► AI writes a 2–4 sentence answer (using only the table)
 5. **Number check**: every number in the answer is matched against the table. Anything that doesn't match is flagged in red for a human to check.
 6. **Transparency**: every answer comes with a four-step receipt (SQL written, query run, answer written, numbers checked) with the real time each step took, plus the SQL, the full result table (downloadable) and how the AI read the question.
 
+## Version 2 (in progress): Price my property
+
+An owner enters sell or rent out, community, property type and size. The app shows an estimated **range**, the similar listings behind it, and how sure it is. No AI writes any number on this page.
+
+- **Model:** scikit-learn gradient boosting (`HistGradientBoostingRegressor`), one model for sale prices and one for annual rents. Features: community, property type, bedrooms, log of size, and months since Jan 2020 (prices moved a lot over the period). It predicts price per sqft (log scale), then multiplies by size.
+- **Test:** 80% of listings train the model; the other 20% are held back (fixed seed 42) and used only to measure the error.
+- **Comparables:** same community and type, size within ±20% (±35% if fewer than 5), last 24 months when there are enough; estimate = median AED/sqft × size.
+- **Range:** model estimate × the 10th to 90th percentile of (actual ÷ predicted) on the held-back listings, so 80% of unseen listings fell inside it.
+
+| Measured on held-back listings | Sale price | Annual rent |
+|---|---|---|
+| Listings trained on / tested on | 40,000 / 10,000 | 20,000 / 5,000 |
+| Median error | **10.0%** | **12.8%** |
+| Mean error (MAPE) | 12.0% | 15.0% |
+| Within ±10% | 49.7% | 39.5% |
+| Within ±20% | 82.3% | 70.9% |
+| Range shown (80% of test listings) | −17% to +22% | −20% to +30% |
+| Baseline: average AED/sqft of community and type | 19.6% | 17.8% |
+| Stricter check: train before May 2025, test May 2025 to Apr 2026 | 10.0% | 13.1% |
+
+Reproduce with `python -m advisor.price_model` (writes `models/price_model_metrics.json`). Most of the gain over the baseline comes from the listing date: without it the model's median error is about 20% (sale) and 18% (rent), no better than the baseline. Similar listings in the same community still vary by about ±27% in price per sqft, which is why the estimate is a range, not a single number.
+
 ## Speed
 
 - The model's "thinking" is turned down for SQL writing, which cuts response time without hurting simple queries.
@@ -49,7 +71,7 @@ Result table ──► AI writes a 2–4 sentence answer (using only the table)
 `tests/test_verified_answers.py` recomputes the key answers (row counts, top communities by price per sqft, rental yield by community, yearly price trend, metro distance bands) **independently in pandas from the raw CSV** and checks they match the SQL exactly. `tests/test_pipeline.py` tests the safety checks, the self-correction loop and the number check with a scripted fake AI, so the tests run without an API key.
 
 ```bash
-pytest -q        # 29 tests
+pytest -q        # 53 tests (29 from version 1, 24 for the price model)
 ```
 
 ## Data
@@ -80,6 +102,11 @@ analyst/llm.py          # Gemini / Groq / OpenAI wrappers
 analyst/charts.py       # picks and draws the chart
 analyst/ui.py           # page styling and the verification receipt
 scripts/build_db.py     # builds the SQLite database from the CSVs
+advisor/price_model.py  # v2: gradient-boosting price model, 80/20 split, measured error
+advisor/comparables.py  # v2: finds similar listings, median AED/sqft x size
+advisor/valuation.py    # v2: puts model and comparables side by side, input checks, confidence
+advisor/price_page.py   # v2: the Price my property page
+models/                 # v2: saved test error of the price model
 tests/                  # safety, pipeline and verified-answer tests
 ```
 

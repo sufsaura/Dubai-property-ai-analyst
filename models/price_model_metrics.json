@@ -1,0 +1,28 @@
+{
+  "sell": {
+    "mode": "sell",
+    "train_rows": 40000,
+    "test_rows": 10000,
+    "median_pct_error": 10.0,
+    "mean_pct_error": 12.0,
+    "within_10_pct": 49.7,
+    "within_20_pct": 82.3,
+    "range_low": 0.83,
+    "range_high": 1.217,
+    "baseline_median_pct_error": 19.6,
+    "latest_month": "2026-04"
+  },
+  "rent": {
+    "mode": "rent",
+    "train_rows": 20000,
+    "test_rows": 5000,
+    "median_pct_error": 12.8,
+    "mean_pct_error": 15.0,
+    "within_10_pct": 39.5,
+    "within_20_pct": 70.9,
+    "range_low": 0.798,
+    "range_high": 1.296,
+    "baseline_median_pct_error": 17.8,
+    "latest_month": "2026-04"
+  }
+}

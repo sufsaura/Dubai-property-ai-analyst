@@ -14,6 +14,7 @@ from analyst import db, ui
 from analyst.agent import answer_stream, finish, plan_and_run
 from analyst.charts import make_figure
 from analyst.llm import LLMError, from_settings
+from advisor import price_page
 
 CODE_URL = "https://github.com/sufsaura/Dubai-property-ai-analyst"
 AUTHOR_URL = "https://sufsaura.github.io"
@@ -176,8 +177,6 @@ with st.sidebar:
     if st.button("Clear answers"):
         st.session_state["history"] = []
 
-st.session_state.setdefault("history", [])
-
 
 def _pick():
     choice = st.session_state.get("starter")
@@ -186,23 +185,35 @@ def _pick():
     st.session_state["starter"] = None
 
 
-st.pills("Try a question", STARTERS, key="starter", on_change=_pick, label_visibility="collapsed")
+def ask_the_data_page():
+    """Version 1: ask a question, the AI writes SQL, every number is checked."""
+    st.session_state.setdefault("history", [])
+    st.pills("Try a question", STARTERS, key="starter", on_change=_pick, label_visibility="collapsed")
 
-typed = st.chat_input("Ask about Dubai prices, rents or yields…")
-question = typed or st.session_state.pop("pending", None)
+    typed = st.chat_input("Ask about Dubai prices, rents or yields…")
+    question = typed or st.session_state.pop("pending", None)
 
-if question:
-    result = run_question(question)
-    if result is not None:
-        st.session_state["history"].insert(0, result)
-        st.rerun()  # redraw with the finished answer, receipt and chart in place
+    if question:
+        result = run_question(question)
+        if result is not None:
+            st.session_state["history"].insert(0, result)
+            st.rerun()  # redraw with the finished answer, receipt and chart in place
 
-history = st.session_state["history"]
-if not history:
-    st.caption("Pick a question above or type your own below. Answers take a few seconds.")
-for i, res in enumerate(history):
-    if i == 0:
-        render_result(res, i)
-    else:
-        with st.expander(res.question):
+    history = st.session_state["history"]
+    if not history:
+        st.caption("Pick a question above or type your own below. Answers take a few seconds.")
+    for i, res in enumerate(history):
+        if i == 0:
             render_result(res, i)
+        else:
+            with st.expander(res.question):
+                render_result(res, i)
+
+
+VIEWS = ["Price my property", "Ask the data"]
+view = st.segmented_control("Mode", VIEWS, default=VIEWS[0], key="view",
+                            label_visibility="collapsed") or VIEWS[0]
+if view == "Price my property":
+    price_page.render(get_connection())
+else:
+    ask_the_data_page()
