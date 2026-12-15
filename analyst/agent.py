@@ -129,7 +129,7 @@ def ask(question: str, llm: LLM, con: sqlite3.Connection | None = None) -> Resul
         return res
 
     res.answer = explain(res, llm)
-    res.unverified_numbers = check_numbers(res.answer, res.data)
+    res.unverified_numbers = check_numbers(res.answer, res.data, res.sql)
     return res
 
 
@@ -157,13 +157,14 @@ def _numbers_in_text(text: str) -> list[tuple[str, float]]:
     return out
 
 
-def check_numbers(answer: str, data: pd.DataFrame) -> list[str]:
+def check_numbers(answer: str, data: pd.DataFrame, sql: str = "") -> list[str]:
     """Return numbers from the answer that do not match any value in the result table.
 
     A number matches if it equals a table value after rounding to the same number
     of decimals (so 1,234,567 matches 1234567.4 and 6.4 matches 6.43).
     Whole numbers 0-10 (like "top 10") and years 2000-2030 are skipped; decimals such
-    as 6.4% are always checked. The row count of the table is accepted too.
+    as 6.4% are always checked. The row count of the table is accepted too, and so are
+    numbers written in the SQL itself (filters like "at least 30 listings").
     """
     values = []
     for col in data.columns:
@@ -173,6 +174,7 @@ def check_numbers(answer: str, data: pd.DataFrame) -> list[str]:
             for v in data[col].dropna().astype(str).head(500):
                 values.extend(n for _, n in _numbers_in_text(v))
     values.append(float(len(data)))
+    values.extend(n for _, n in _numbers_in_text(sql or ""))
 
     unverified = []
     for raw, num in _numbers_in_text(answer):

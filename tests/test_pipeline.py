@@ -107,6 +107,14 @@ def test_number_check_flags_made_up_numbers():
     assert check_numbers("A averages AED 1,500,000.", df) == ["1,500,000"]
 
 
+def test_number_check_accepts_numbers_from_the_sql():
+    df = pd.DataFrame({"community": ["A"], "yield_pct": [10.9]})
+    sql = "SELECT ... HAVING COUNT(*) >= 30"
+    answer = "A has the best yield at 10.9%, among communities with at least 30 listings."
+    assert check_numbers(answer, df, sql) == []
+    assert check_numbers(answer, df) == ["30"]
+
+
 def test_number_check_rounding():
     df = pd.DataFrame({"year": ["2023"], "rate": [6.43]})
     assert check_numbers("In 2023 the rate was 6.4%.", df) == []
