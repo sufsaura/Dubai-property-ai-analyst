@@ -132,3 +132,24 @@ def test_chart_falls_back_when_suggestion_is_wrong():
     df = pd.DataFrame({"year": ["2020", "2021"], "v": [1, 2]})
     chart = pick_chart(df, {"type": "bar", "x": "nope", "y": "v"})
     assert chart == {"type": "line", "x": "year", "y": "v", "color": None}
+
+
+# ---------- streaming ----------
+
+class StreamingFake(FakeLLM):
+    def stream(self, system, user):
+        self.prompts.append(user)
+        for word in self.replies.pop(0).split(" "):
+            yield word + " "
+
+
+def test_answer_stream_fills_result_and_checks_numbers(con):
+    from analyst.agent import answer_stream, plan_and_run
+    plan = {"sql": "SELECT COUNT(*) AS listings FROM listings", "chart": {"type": "table"}}
+    llm = StreamingFake([json.dumps(plan), "There are 87,000 listings, not 90,000."])
+    res = plan_and_run("How many listings?", llm, con)
+    pieces = list(answer_stream(res, llm))
+    assert len(pieces) > 1  # it really streamed
+    assert res.answer == "There are 87,000 listings, not 90,000."
+    assert res.unverified_numbers == ["90,000"] and res.numbers_checked == 2
+    assert {"sql_ai", "query", "answer_ai", "total"} <= set(res.timings)

@@ -1,29 +1,40 @@
 """Dubai Property AI Analyst: Streamlit front end.
 
-Run locally:   streamlit run streamlit_app.py
+Run locally:   python -m streamlit run streamlit_app.py
 """
 from __future__ import annotations
 
+import copy
+import datetime as dt
+import re
+
 import streamlit as st
 
-from analyst import db
-from analyst.agent import ask
+from analyst import db, ui
+from analyst.agent import answer_stream, finish, plan_and_run
 from analyst.charts import make_figure
 from analyst.llm import LLMError, from_settings
 
-st.set_page_config(page_title="Dubai Property AI Analyst", page_icon="🏙️", layout="wide")
+CODE_URL = "https://github.com/sufsaura/Dubai-property-ai-analyst"
+AUTHOR_URL = "https://sufsaura.github.io"
 
-SAMPLE_QUESTIONS = [
-    "Which 10 communities have the highest average resale price per sqft?",
+STARTERS = [
     "Which communities give the best rental yield?",
-    "How did average resale price per sqft change each year from 2020 to 2026?",
-    "Compare average annual rent for 1BR, 2BR and 3BR apartments in Dubai Marina",
-    "Are homes within 5 minutes of a metro more expensive per sqft than those 15+ minutes away?",
+    "Which 10 communities have the highest resale price per sqft?",
+    "How did resale price per sqft change each year from 2020 to 2026?",
+    "Cheapest communities to buy a 2BR apartment",
+    "Annual rent for 1BR, 2BR and 3BR in Dubai Marina",
+    "Are homes within 5 minutes of a metro more expensive per sqft?",
+    "Off-plan vs resale price per sqft by year",
     "How has the average mortgage rate changed by year?",
-    "What are the cheapest communities to buy a 2BR apartment?",
-    "Off-plan vs resale: average price per sqft by year",
 ]
 
+st.set_page_config(page_title="Dubai Property AI Analyst", page_icon="🏙️", layout="wide",
+                   initial_sidebar_state="collapsed")
+st.markdown(ui.CSS, unsafe_allow_html=True)
+
+
+# ---------- shared resources ----------
 
 @st.cache_resource
 def get_connection():
@@ -39,78 +50,159 @@ def get_llm():
     return from_settings(settings)
 
 
-def render_result(res):
-    st.markdown(f"#### {res.question}")
-    if res.error:
-        st.warning(res.error)
-        return
+@st.cache_resource
+def answer_cache() -> dict:
+    """Questions already answered on this server: repeat questions are instant."""
+    return {}
 
-    st.write(res.answer)
-    if res.unverified_numbers:
-        st.error("⚠️ Check these numbers: they don't match the result table: "
-                 + ", ".join(res.unverified_numbers))
-    else:
-        st.caption("✅ Every number in this answer was found in the result table.")
 
+def _month(ym: str) -> str:
+    return dt.date(int(ym[:4]), int(ym[5:7]), 1).strftime("%b %Y")
+
+
+@st.cache_data
+def dataset_stats() -> dict:
+    df, _ = db.run_query("""
+        SELECT COUNT(*) AS listings,
+               SUM(listing_type='secondary_sale') AS sales,
+               SUM(listing_type='rental') AS rentals,
+               SUM(listing_type='off_plan') AS offplan,
+               COUNT(DISTINCT community) AS communities,
+               MIN(listed_month) AS first_month, MAX(listed_month) AS last_month
+        FROM listings""", get_connection())
+    r = df.iloc[0]
+    return {"listings": int(r.listings), "sales": int(r.sales), "rentals": int(r.rentals),
+            "offplan": int(r.offplan), "communities": int(r.communities),
+            "first": _month(r.first_month), "last": _month(r.last_month)}
+
+
+def _key(q: str) -> str:
+    return re.sub(r"[^a-z0-9 ]", "", q.lower()).strip()
+
+
+# ---------- rendering ----------
+
+def render_tabs(res, idx: int):
     fig = make_figure(res.data, res.chart)
+    names = (["Chart"] if fig is not None else []) + ["Data", "SQL"]
+    tabs = st.tabs(names)
+    i = 0
     if fig is not None:
-        st.plotly_chart(fig, width="stretch")
-
-    with st.expander(f"Result table ({len(res.data):,} rows{', truncated' if res.truncated else ''})"):
+        with tabs[0]:
+            st.plotly_chart(fig, width="stretch", key=f"fig-{idx}", config={"displayModeBar": False})
+        i = 1
+    with tabs[i]:
+        note = " (first 5,000 shown)" if res.truncated else ""
+        st.caption(f"{len(res.data):,} rows{note}. This is exactly what the answer was based on.")
         st.dataframe(res.data, width="stretch", hide_index=True)
-        st.download_button("Download CSV", res.data.to_csv(index=False), "result.csv", "text/csv",
-                           key=f"dl-{id(res)}")
-    with st.expander("SQL the AI wrote"):
+        st.download_button("Download as CSV", res.data.to_csv(index=False), "dubai_result.csv",
+                           "text/csv", key=f"dl-{idx}")
+    with tabs[i + 1]:
         st.code(res.sql, language="sql")
-        if res.assumptions:
-            st.caption(f"How the AI read the question: {res.assumptions}")
-        fixes = [a for a in res.attempts if a["error"]]
+        fixes = [a for a in res.attempts if a.get("error")]
         if fixes:
-            st.caption(f"The AI fixed its own query {len(fixes)} time(s) after errors:")
+            st.caption("Before this query worked, the AI fixed these errors itself:")
             for a in fixes:
                 st.caption(f"• {a['error']}")
 
 
-# ---------- page ----------
+def render_result(res, idx: int):
+    st.markdown(f'<div class="q">{ui.escape(res.question)}</div>', unsafe_allow_html=True)
+    if res.error:
+        st.info(res.error)
+        return
+    st.markdown(ui.answer_html(res.answer), unsafe_allow_html=True)
+    if res.assumptions:
+        st.markdown(f'<p class="assume">Read as: {ui.escape(res.assumptions)}</p>', unsafe_allow_html=True)
+    if res.unverified_numbers:
+        st.markdown(f'<div class="flag">Check before using: {ui.escape(", ".join(res.unverified_numbers))} '
+                    f"could not be found in the result table.</div>", unsafe_allow_html=True)
+    st.markdown(ui.receipt(res), unsafe_allow_html=True)
+    st.markdown(ui.total_line(res), unsafe_allow_html=True)
+    if not res.data.empty:
+        render_tabs(res, idx)
 
-st.title("🏙️ Dubai Property AI Analyst")
-st.write("Ask a question about the Dubai property market in plain English. "
-         "The AI writes the SQL, runs it on 87,000 listings (2020–2026), "
-         "draws a chart and explains the result, and every number is checked against the data.")
 
-with st.sidebar:
-    st.subheader("Try a question")
-    for q in SAMPLE_QUESTIONS:
-        if st.button(q, width="stretch"):
-            st.session_state["pending"] = q
-    st.divider()
-    st.caption("Data: Kaggle 'Dubai Real Estate: Sales & Rentals (2020–2026)', cleaned into a star "
-               "schema. Prices converted to AED at 3.6725 per USD. Rents are annual.")
-    st.caption("Built by [Abu Suffiyan](https://sufsaura.github.io) · "
-               "[Code](https://github.com/sufsaura/dubai-property-ai-analyst)")
-    if st.button("Clear history"):
-        st.session_state["history"] = []
+def run_question(question: str):
+    """Plan + run, then stream the answer so the first words appear quickly."""
+    cache = answer_cache()
+    key = _key(question)
+    con = get_connection()
 
-st.session_state.setdefault("history", [])
+    if key in cache:  # re-run the stored SQL so the numbers always come from the data
+        saved = cache[key]
+        res = copy.copy(saved["result"])
+        res.data, res.truncated = db.run_query(res.sql, con)
+        res.cached = True
+        res.timings = {}
+        finish(res, saved["answer"], 0.0)
+        return res
 
-typed = st.chat_input("e.g. Which communities have the best rental yield?")
-question = typed or st.session_state.pop("pending", None)
-
-if question:
     try:
         llm = get_llm()
     except LLMError as e:
         st.error(str(e))
-        st.stop()
-    with st.spinner("Writing SQL, running it and checking the numbers..."):
-        try:
-            result = ask(question, llm, get_connection())
-        except LLMError as e:
-            st.error(str(e))
-            st.stop()
-    st.session_state["history"].insert(0, result)
+        return None
 
-for i, res in enumerate(st.session_state["history"]):
-    if i:
-        st.divider()
-    render_result(res)
+    st.markdown(f'<div class="q">{ui.escape(question)}</div>', unsafe_allow_html=True)
+    with st.status("Writing the SQL and running it…", expanded=False) as status:
+        try:
+            res = plan_and_run(question, llm, con)
+        except LLMError as e:
+            status.update(label="Couldn't reach the AI", state="error")
+            st.error(str(e))
+            return None
+        status.update(label="Query done. Writing the answer…" if res.ok else "Stopped",
+                      state="complete" if res.ok else "error")
+    if not res.ok or res.data.empty:
+        return res
+
+    try:
+        st.write_stream(answer_stream(res, llm))
+    except LLMError as e:
+        st.error(str(e))
+        return None
+    cache[key] = {"result": copy.copy(res), "answer": res.answer}
+    return res
+
+
+# ---------- page ----------
+
+st.markdown(ui.header(CODE_URL, AUTHOR_URL), unsafe_allow_html=True)
+st.markdown(ui.dataset_line(dataset_stats()), unsafe_allow_html=True)
+
+with st.sidebar:
+    st.markdown(ui.sidebar_html(AUTHOR_URL, CODE_URL), unsafe_allow_html=True)
+    if st.button("Clear answers"):
+        st.session_state["history"] = []
+
+st.session_state.setdefault("history", [])
+
+
+def _pick():
+    choice = st.session_state.get("starter")
+    if choice:
+        st.session_state["pending"] = choice
+    st.session_state["starter"] = None
+
+
+st.pills("Try a question", STARTERS, key="starter", on_change=_pick, label_visibility="collapsed")
+
+typed = st.chat_input("Ask about Dubai prices, rents or yields…")
+question = typed or st.session_state.pop("pending", None)
+
+if question:
+    result = run_question(question)
+    if result is not None:
+        st.session_state["history"].insert(0, result)
+        st.rerun()  # redraw with the finished answer, receipt and chart in place
+
+history = st.session_state["history"]
+if not history:
+    st.caption("Pick a question above or type your own below. Answers take a few seconds.")
+for i, res in enumerate(history):
+    if i == 0:
+        render_result(res, i)
+    else:
+        with st.expander(res.question):
+            render_result(res, i)

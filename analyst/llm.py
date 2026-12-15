@@ -2,7 +2,7 @@
 
 Default is Google Gemini (free tier available at aistudio.google.com).
 Any OpenAI-compatible API also works, e.g. Groq (free tier) or OpenAI.
-Every provider exposes one method: complete(system, user) -> str.
+Every provider has complete(system, user) -> str and stream(system, user) -> pieces of text.
 """
 from __future__ import annotations
 
@@ -20,9 +20,19 @@ class LLM(Protocol):
 
     def complete(self, system: str, user: str, json_mode: bool = False) -> str: ...
 
+    # Optional: providers that can stream yield text pieces as they arrive.
+    # def stream(self, system: str, user: str) -> Iterator[str]: ...
+
 
 class LLMError(RuntimeError):
     """The AI provider could not be reached or refused the request."""
+
+
+def _retryable(e) -> bool:
+    """404 = model not available, 429 = that model's free quota is used up,
+    5xx = model overloaded ("high demand"). These move on to the next model."""
+    code = getattr(e, "code", None)
+    return code in (404, 429) or (isinstance(code, int) and code >= 500)
 
 
 @dataclass
@@ -30,37 +40,75 @@ class GeminiLLM:
     api_key: str
     models: list[str] = field(default_factory=lambda: list(GEMINI_MODELS))
     name: str = "Gemini"
+    fast: bool = True  # turn the model's "thinking" down: much lower latency for SQL writing
 
     def __post_init__(self):
         from google import genai
 
         self._client = genai.Client(api_key=self.api_key)
+        self._no_thinking_cfg: set[str] = set()  # models that rejected the thinking setting
+
+    def _config(self, model: str, system: str, json_mode: bool):
+        from google.genai import types
+
+        kwargs = dict(system_instruction=system, temperature=0,
+                      response_mime_type="application/json" if json_mode else "text/plain")
+        if self.fast and model not in self._no_thinking_cfg:
+            if model.startswith("gemini-2.5"):
+                kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+            else:
+                kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
+        return types.GenerateContentConfig(**kwargs)
+
+    def _with_fallback(self, call):
+        """Run call(model, config_builder) on each model until one works."""
+        from google.genai import errors
+
+        last_error = None
+        for model in list(self.models):
+            for _ in range(2):  # second pass only if the thinking setting was rejected
+                try:
+                    out = call(model)
+                    self.name = f"Gemini ({model})"
+                    self.models = [model] + [m for m in self.models if m != model]  # remember what worked
+                    return out
+                except errors.APIError as e:
+                    if getattr(e, "code", None) == 400 and "think" in str(e).lower() \
+                            and model not in self._no_thinking_cfg:
+                        self._no_thinking_cfg.add(model)
+                        continue
+                    if _retryable(e):
+                        last_error = e
+                        break
+                    raise LLMError(_friendly(e)) from e
+        raise LLMError(_friendly(last_error) if last_error else "No Gemini model available")
 
     def complete(self, system: str, user: str, json_mode: bool = False) -> str:
-        from google.genai import errors, types
+        def call(model):
+            resp = self._client.models.generate_content(
+                model=model, contents=user, config=self._config(model, system, json_mode))
+            return resp.text or ""
 
-        config = types.GenerateContentConfig(
-            system_instruction=system,
-            temperature=0,
-            response_mime_type="application/json" if json_mode else "text/plain",
-        )
-        last_error = None
-        for model in self.models:
-            try:
-                resp = self._client.models.generate_content(model=model, contents=user, config=config)
-                self.name = f"Gemini ({model})"
-                self.models = [model] + [m for m in self.models if m != model]  # remember what worked
-                return resp.text or ""
-            except errors.APIError as e:
-                # 404 = model not available, 429 = this model's free quota is used up,
-                # 5xx = model overloaded ("high demand"): try the next model in the list.
-                # Anything else (e.g. a bad API key) is a real error.
-                code = getattr(e, "code", None)
-                if code in (404, 429) or (isinstance(code, int) and code >= 500):
-                    last_error = e
-                    continue
-                raise LLMError(_friendly(e)) from e
-        raise LLMError(_friendly(last_error) if last_error else "No Gemini model available")
+        return self._with_fallback(call)
+
+    def stream(self, system: str, user: str):
+        """Yield the answer piece by piece. The first piece is fetched inside the
+        fallback loop, so a busy model still falls through to the next one."""
+        def call(model):
+            it = self._client.models.generate_content_stream(
+                model=model, contents=user, config=self._config(model, system, False))
+            first = next(it, None)
+            return first, it
+
+        first, it = self._with_fallback(call)
+        if first is not None and first.text:
+            yield first.text
+        try:
+            for chunk in it:
+                if chunk.text:
+                    yield chunk.text
+        except Exception as e:  # connection dropped mid-answer
+            raise LLMError(_friendly(e)) from e
 
 
 @dataclass
@@ -90,6 +138,20 @@ class OpenAICompatibleLLM:
         except openai.APIError as e:
             raise LLMError(_friendly(e)) from e
         return resp.choices[0].message.content or ""
+
+    def stream(self, system: str, user: str):
+        import openai
+
+        try:
+            resp = self._client.chat.completions.create(
+                model=self.model, temperature=0, stream=True,
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            )
+            for chunk in resp:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
+        except openai.APIError as e:
+            raise LLMError(_friendly(e)) from e
 
 
 def _friendly(e: Exception) -> str:

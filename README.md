@@ -4,6 +4,9 @@
 
 > 🔗 **Live demo:** _coming soon_ · 🎥 **60-second demo video:** _coming soon_
 
+![An answer with its verification receipt](docs/answer-demo.png)
+<sub>Layout preview, rendered with a scripted AI for the screenshot. The figures shown match the data (see Verification).</sub>
+
 Example questions:
 - *Which communities give the best rental yield?*
 - *How did average resale price per sqft change each year from 2020 to 2026?*
@@ -32,14 +35,21 @@ Result table ──► AI writes a 2–4 sentence answer (using only the table)
 3. **Self-correction**: if the SQL fails, the error message goes back to the AI to fix it.
 4. **Grounded answer**: the explanation is written only from the result table.
 5. **Number check**: every number in the answer is matched against the table. Anything that doesn't match is flagged in red for a human to check.
-6. **Transparency**: the user always sees the SQL, the full result table (downloadable) and how the AI read the question.
+6. **Transparency**: every answer comes with a four-step receipt (SQL written, query run, answer written, numbers checked) with the real time each step took, plus the SQL, the full result table (downloadable) and how the AI read the question.
+
+## Speed
+
+- The model's "thinking" is turned down for SQL writing, which cuts response time without hurting simple queries.
+- The chart and table are ready as soon as the query runs; the explanation streams in word by word.
+- Repeat questions reuse the AI's earlier SQL and answer, and re-run the query on the data, so they return instantly.
+- If a free Gemini model is busy or out of quota, the next model is tried automatically.
 
 ## Verification
 
 `tests/test_verified_answers.py` recomputes the key answers (row counts, top communities by price per sqft, rental yield by community, yearly price trend, metro distance bands) **independently in pandas from the raw CSV** and checks they match the SQL exactly. `tests/test_pipeline.py` tests the safety checks, the self-correction loop and the number check with a scripted fake AI, so the tests run without an API key.
 
 ```bash
-pytest -q        # 27 tests
+pytest -q        # 29 tests
 ```
 
 ## Data
@@ -53,7 +63,7 @@ git clone https://github.com/sufsaura/dubai-property-ai-analyst.git
 cd dubai-property-ai-analyst
 pip install -r requirements.txt
 cp .streamlit/secrets.toml.example .streamlit/secrets.toml   # then paste your API key
-streamlit run streamlit_app.py
+python -m streamlit run streamlit_app.py
 ```
 
 A free Gemini API key comes from [Google AI Studio](https://aistudio.google.com/app/apikey). Groq and OpenAI also work: set `LLM_PROVIDER`, the key and the model id in `secrets.toml`. The database (`data/dubai.db`) is built from the CSVs automatically on first run.
@@ -68,6 +78,7 @@ analyst/sql_guard.py    # SELECT-only check
 analyst/db.py           # read-only SQLite connection, row and time limits
 analyst/llm.py          # Gemini / Groq / OpenAI wrappers
 analyst/charts.py       # picks and draws the chart
+analyst/ui.py           # page styling and the verification receipt
 scripts/build_db.py     # builds the SQLite database from the CSVs
 tests/                  # safety, pipeline and verified-answer tests
 ```

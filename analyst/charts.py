@@ -8,7 +8,7 @@ from __future__ import annotations
 import pandas as pd
 import plotly.express as px
 
-COLORS = ["#C8963E", "#1F4E79", "#4E9A8E", "#B5543F", "#7A6FA8", "#8C8C8C"]
+COLORS = ["#0F7C8C", "#0E2238", "#C8963E", "#7A8CA3", "#B5543F", "#5E9E7A"]
 
 
 def _numeric_cols(df: pd.DataFrame) -> list[str]:
@@ -66,7 +66,10 @@ def make_figure(df: pd.DataFrame, spec: dict | None):
         if not _looks_like_time(plot_df[x]) and len(plot_df) > 6 and color is None:
             fig = px.bar(plot_df, orientation="h", x=y, y=x, labels=labels,
                          color_discrete_sequence=COLORS)
-            fig.update_yaxes(autorange="reversed")
-    fig.update_layout(margin=dict(l=10, r=10, t=30, b=10), height=420,
-                      plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
+            fig.update_yaxes(autorange="reversed", title=None)
+    fig.update_layout(margin=dict(l=10, r=10, t=10, b=10), height=max(320, min(560, 34 * len(plot_df) + 80)),
+                      plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                      font=dict(family="IBM Plex Sans, system-ui, sans-serif", color="#0E2238", size=13))
+    fig.update_xaxes(gridcolor="#E6ECF1", zeroline=False)
+    fig.update_yaxes(gridcolor="#E6ECF1", zeroline=False)
     return fig
